@@ -1,0 +1,168 @@
+// Prisma ORM v6 — v7 does not support MongoDB yet. Keep prisma and @prisma/client on 6.x.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  PLAYER
+  ADMIN
+}
+
+enum CourtType {
+  INDOOR
+  OUTDOOR
+}
+
+enum BookingStatus {
+  PENDING_APPROVAL
+  CONFIRMED
+  REJECTED
+  EXPIRED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+enum PayMethod {
+  CASH
+  GCASH
+  MAYA
+}
+
+model User {
+  id               String    @id @default(auto()) @map("_id") @db.ObjectId
+  phone            String    @unique // +639XXXXXXXXX
+  name             String?
+  role             Role      @default(PLAYER)
+  noShowCount      Int       @default(0)
+  isBookingBlocked Boolean   @default(false)
+  consentAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  bookings         Booking[]
+}
+
+// One document per phone: the current code plus resend / daily-cap counters.
+model OtpCode {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  phone      String    @unique
+  codeHash   String?
+  expiresAt  DateTime?
+  attempts   Int       @default(0)
+  lastSentAt DateTime
+  dayKey     String // YYYY-MM-DD (Manila) of sendCount
+  sendCount  Int       @default(0)
+}
+
+model Court {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  type      CourtType @default(OUTDOOR)
+  isActive  Boolean   @default(true)
+  sortOrder Int       @default(0)
+  createdAt DateTime  @default(now())
+  bookings  Booking[]
+}
+
+model OperatingHours {
+  id        String  @id @default(auto()) @map("_id") @db.ObjectId
+  dayOfWeek Int     @unique // 0 = Sunday … 6 = Saturday
+  openHour  Int // 6 = 6:00 AM
+  closeHour Int // 22 = 10:00 PM (last slot starts at 21:00)
+  isClosed  Boolean @default(false)
+}
+
+model PricingRule {
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  courtId              String?  @db.ObjectId // null = all courts
+  daysOfWeek           Int[]
+  startHour            Int
+  endHour              Int
+  pricePerHourCentavos Int
+  label                String
+  createdAt            DateTime @default(now())
+}
+
+model Block {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  courtId   String?  @db.ObjectId // null = all courts
+  startAt   DateTime
+  endAt     DateTime
+  reason    String
+  createdBy String   @db.ObjectId
+  createdAt DateTime @default(now())
+
+  @@index([startAt, endAt])
+}
+
+model Booking {
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  referenceNo   String        @unique // PB-7K3Q2
+  userId        String        @db.ObjectId
+  user          User          @relation(fields: [userId], references: [id])
+  courtId       String        @db.ObjectId
+  court         Court         @relation(fields: [courtId], references: [id])
+  startAt       DateTime
+  endAt         DateTime
+  hours         Int
+  totalCentavos Int
+  status        BookingStatus @default(PENDING_APPROVAL)
+
+  approvedAt   DateTime?
+  approvedBy   String?   @db.ObjectId
+  rejectedAt   DateTime?
+  rejectedBy   String?   @db.ObjectId
+  rejectReason String?
+
+  paidAt     DateTime?
+  paidMethod PayMethod?
+  paidBy     String?    @db.ObjectId
+
+  checkedInAt DateTime?
+
+  cancelledAt  DateTime?
+  cancelledBy  String?   @db.ObjectId
+  cancelReason String?
+
+  reminderSentAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, startAt])
+  @@index([userId, startAt])
+  @@index([courtId, startAt])
+}
+
+// One row per booked court-hour. The unique index is what prevents double-booking.
+model SlotLock {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  courtId   String   @db.ObjectId
+  slotStart DateTime
+  bookingId String   @db.ObjectId
+
+  @@unique([courtId, slotStart])
+  @@index([bookingId])
+}
+
+model Settings {
+  id                          String  @id @default(auto()) @map("_id") @db.ObjectId
+  key                         String  @unique @default("main")
+  facilityName                String  @default("Pickleball Courts")
+  address                     String  @default("")
+  contactPhone                String  @default("")
+  messengerUrl                String  @default("")
+  defaultPricePerHourCentavos Int     @default(30000)
+  maxHoursPerBooking          Int     @default(4)
+  bookingWindowDays           Int     @default(7)
+  maxActiveBookings           Int     @default(2)
+  noShowStrikeLimit           Int     @default(3)
+  reminderEnabled             Boolean @default(true)
+  reminderHoursBefore         Int     @default(3)
+}
