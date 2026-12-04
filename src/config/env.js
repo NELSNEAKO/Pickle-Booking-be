@@ -24,6 +24,11 @@ export const env = {
   // Mailjet (transactional email). Without both keys, emails are printed to the console.
   mailjetApiKey: process.env.MAILJET_API_KEY || '',
   mailjetSecretKey: process.env.MAILJET_SECRET_KEY || '',
+  // EmailJS (fallback while Mailjet isn't set up): sends through a connected Gmail. Used only without Mailjet keys.
+  emailjsServiceId: process.env.EMAILJS_SERVICE_ID || '',
+  emailjsTemplateId: process.env.EMAILJS_TEMPLATE_ID || '',
+  emailjsPublicKey: process.env.EMAILJS_PUBLIC_KEY || '',
+  emailjsPrivateKey: process.env.EMAILJS_PRIVATE_KEY || '',
   mailFromEmail: process.env.MAIL_FROM_EMAIL || '',
   mailFromName: process.env.MAIL_FROM_NAME || 'Court Booking',
 };

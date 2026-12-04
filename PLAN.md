@@ -22,7 +22,7 @@ and get a **reference number and receipts by email**. The owner checks the proof
 | Backend | Node.js + Express 5 — hosted on Render |
 | Database | MongoDB Atlas (replica set, needed by Prisma) |
 | ORM | Prisma **6.19** (Prisma 7 has no MongoDB support yet) |
-| Email | **Mailjet** HTTP API (free tier, ~200 emails/day, 6,000/month) |
+| Email | **Mailjet** HTTP API (free, ~200/day); fallback **EmailJS + Gmail** (free, 200/month) while Mailjet is pending |
 | Images | Stored in MongoDB (`Upload` collection); resized in the browser before upload |
 
 Vercel forwards `/api/*` to Render, so the browser only talks to one domain (login cookie works on iPhone/Safari).
