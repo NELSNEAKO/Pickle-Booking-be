@@ -12,16 +12,19 @@ export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 4000),
   jwtSecret: required('JWT_SECRET'),
-  otpSecret: required('OTP_SECRET'),
   clientOrigins: (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+  // Public address of the website, used in email links (PIN reset, booking page).
+  appUrl: (process.env.APP_URL || process.env.CLIENT_ORIGIN?.split(',')[0] || 'http://localhost:5173').replace(/\/+$/, ''),
   cookieSameSite: process.env.COOKIE_SAMESITE || 'lax',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
-  semaphoreApiKey: process.env.SEMAPHORE_API_KEY || '',
-  semaphoreSenderName: process.env.SEMAPHORE_SENDER_NAME || '',
   trustProxy: Number(process.env.TRUST_PROXY || 1),
+  // Brevo (transactional email). Without an API key, emails are printed to the console.
+  brevoApiKey: process.env.BREVO_API_KEY || '',
+  mailFromEmail: process.env.MAIL_FROM_EMAIL || '',
+  mailFromName: process.env.MAIL_FROM_NAME || 'Court Booking',
 };
 
 export const isProd = env.nodeEnv === 'production';

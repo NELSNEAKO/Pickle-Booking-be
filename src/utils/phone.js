@@ -10,7 +10,7 @@ export function normalizePhPhone(input) {
   return `+63${local}`;
 }
 
-// +639171234567 -> 09171234567 (the format Semaphore and Filipino users expect)
+// +639171234567 -> 09171234567 (the format Filipino users expect)
 export function toLocalPhone(phone) {
   return `0${phone.slice(3)}`;
 }

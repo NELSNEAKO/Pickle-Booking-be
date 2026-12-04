@@ -20,16 +20,20 @@ export function cookieOptions() {
   };
 }
 
-export async function requireAuth(req, res, next) {
+// The signed-in user, or null (for routes that work both signed in and out).
+export async function currentUser(req) {
   const token = req.cookies?.[AUTH_COOKIE];
-  if (!token) throw unauthorized();
-  let payload;
+  if (!token) return null;
   try {
-    payload = jwt.verify(token, env.jwtSecret);
+    const payload = jwt.verify(token, env.jwtSecret);
+    return await prisma.user.findUnique({ where: { id: payload.sub } });
   } catch {
-    throw unauthorized();
+    return null;
   }
-  const user = await prisma.user.findUnique({ where: { id: payload.sub } });
+}
+
+export async function requireAuth(req, res, next) {
+  const user = await currentUser(req);
   if (!user) throw unauthorized();
   req.user = user;
   next();
@@ -45,6 +49,10 @@ export function publicUser(user) {
     id: user.id,
     phone: user.phone,
     name: user.name,
+    firstName: user.firstName ?? null,
+    lastName: user.lastName ?? null,
+    email: user.email ?? null,
+    hasPin: !!user.pinHash,
     role: user.role,
     noShowCount: user.noShowCount,
     isBookingBlocked: user.isBookingBlocked,

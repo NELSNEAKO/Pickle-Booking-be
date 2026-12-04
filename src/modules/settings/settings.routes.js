@@ -123,6 +123,7 @@ const settingsSchema = z.object({
   noShowStrikeLimit: z.number().int().min(1).max(20),
   reminderEnabled: z.boolean(),
   reminderHoursBefore: z.number().int().min(1).max(48),
+  paymentHoldMinutes: z.number().int().min(5).max(120),
 });
 
 settingsRoutes.get('/settings', async (req, res) => {

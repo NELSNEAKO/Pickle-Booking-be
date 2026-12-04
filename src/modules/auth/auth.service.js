@@ -1,25 +1,28 @@
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { env } from '../../config/env.js';
 import { prisma } from '../../config/db.js';
-import { sendOtp } from '../../services/sms.js';
+import { sendEmail } from '../../services/email.js';
+import { pinResetEmail } from '../../services/emailTemplates.js';
+import { getSettings } from '../../services/settings.js';
+import { badRequest, conflict, tooMany, unauthorized } from '../../utils/httpError.js';
 import { normalizePhPhone } from '../../utils/phone.js';
-import { manilaDateStr } from '../../utils/time.js';
-import { badRequest, tooMany } from '../../utils/httpError.js';
 
-const CODE_TTL_MS = 5 * 60 * 1000;
-const RESEND_AFTER_MS = 60 * 1000;
-const MAX_ATTEMPTS = 5;
-const DAILY_SENDS_PER_PHONE = 8;
+const PIN_RE = /^\d{6}$/;
+const BCRYPT_ROUNDS = 10;
+const MAX_FAILED = 5;
+const LOCK_MS = 15 * 60 * 1000;
+const RESET_TTL_MS = 30 * 60 * 1000;
+const RESET_RESEND_MS = 60 * 1000;
 
-function hashCode(phone, code) {
-  return createHmac('sha256', env.otpSecret).update(`${phone}:${code}`).digest('hex');
-}
+// Most-guessed 6-digit PINs (plus any single repeated digit, checked separately).
+const WEAK_PINS = new Set([
+  '123456', '654321', '123123', '121212', '112233', '123321', '012345', '098765', '987654', '234567',
+  '345678', '456789', '567890', '696969', '159753', '147258', '111222', '101010', '202020', '131313',
+]);
 
-function safeEqualHex(a, b) {
-  const ab = Buffer.from(a, 'hex');
-  const bb = Buffer.from(b, 'hex');
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}
+// Compared against when the number is unknown, so response time doesn't reveal which numbers have accounts.
+const DUMMY_HASH = bcrypt.hashSync('dummy-pin-000000', BCRYPT_ROUNDS);
 
 export function parsePhone(input) {
   const phone = normalizePhPhone(input);
@@ -27,67 +30,177 @@ export function parsePhone(input) {
   return phone;
 }
 
-export async function requestOtp(phoneInput) {
-  const phone = parsePhone(phoneInput);
-  const now = new Date();
-  const today = manilaDateStr(now);
-  const existing = await prisma.otpCode.findUnique({ where: { phone } });
-
-  if (existing) {
-    const waitMs = existing.lastSentAt.getTime() + RESEND_AFTER_MS - now.getTime();
-    if (waitMs > 0) {
-      throw tooMany(`Please wait ${Math.ceil(waitMs / 1000)}s before requesting a new code.`, 'RESEND_TOO_SOON');
-    }
-  }
-  const sentToday = existing?.dayKey === today ? existing.sendCount : 0;
-  if (sentToday >= DAILY_SENDS_PER_PHONE) {
-    throw tooMany('Too many codes requested for this number today. Please try again tomorrow.', 'DAILY_LIMIT');
-  }
-
-  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-  const data = {
-    codeHash: hashCode(phone, code),
-    expiresAt: new Date(now.getTime() + CODE_TTL_MS),
-    attempts: 0,
-    lastSentAt: now,
-    dayKey: today,
-    sendCount: sentToday + 1,
-  };
-  await prisma.otpCode.upsert({ where: { phone }, update: data, create: { phone, ...data } });
-  await sendOtp(phone, code);
-
-  return { phone, resendInSeconds: RESEND_AFTER_MS / 1000, expiresInSeconds: CODE_TTL_MS / 1000 };
+export function normalizeEmail(input) {
+  const email = String(input ?? '').trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ? email : null;
 }
 
-export async function verifyOtp({ phone: phoneInput, code, consent }) {
+export function validateNewPin(pin) {
+  const p = String(pin ?? '');
+  if (!PIN_RE.test(p)) throw badRequest('Your PIN must be exactly 6 digits.', 'INVALID_PIN');
+  if (WEAK_PINS.has(p) || /^(\d)\1{5}$/.test(p)) {
+    throw badRequest('That PIN is too easy to guess. Please choose another.', 'WEAK_PIN');
+  }
+  return p;
+}
+
+export function hashPin(pin) {
+  return bcrypt.hash(pin, BCRYPT_ROUNDS);
+}
+
+function cleanName(value, label) {
+  const name = String(value ?? '').trim().replace(/\s+/g, ' ');
+  if (name.length < 1 || name.length > 40) throw badRequest(`Please enter your ${label}.`, 'INVALID_NAME');
+  return name;
+}
+
+// Step A of checkout / the login page.
+// Existing number + right PIN → signed in. Unknown number → { status: 'new' } (nothing is created yet).
+export async function signInWithPin(phoneInput, pinInput) {
   const phone = parsePhone(phoneInput);
-  const otp = await prisma.otpCode.findUnique({ where: { phone } });
+  const pin = String(pinInput ?? '');
+  if (!PIN_RE.test(pin)) throw badRequest('Enter your 6-digit PIN.', 'INVALID_PIN');
 
-  if (!otp?.codeHash || !otp.expiresAt || otp.expiresAt < new Date()) {
-    throw badRequest('This code has expired. Please request a new one.', 'CODE_EXPIRED');
+  const user = await prisma.user.findUnique({ where: { phone } });
+  if (!user) {
+    await bcrypt.compare(pin, DUMMY_HASH);
+    return { status: 'new', phone };
   }
-  if (otp.attempts >= MAX_ATTEMPTS) {
-    throw badRequest('Too many wrong tries. Please request a new code.', 'TOO_MANY_ATTEMPTS');
-  }
-  if (!safeEqualHex(otp.codeHash, hashCode(phone, String(code)))) {
-    const attempts = otp.attempts + 1;
-    await prisma.otpCode.update({ where: { phone }, data: { attempts } });
-    const left = MAX_ATTEMPTS - attempts;
-    throw badRequest(
-      left > 0 ? `Wrong code. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'Too many wrong tries. Please request a new code.',
-      'WRONG_CODE',
-    );
+  if (!user.pinHash) {
+    throw badRequest('This number has no PIN yet. Tap "Forgot PIN?" or ask the owner to set one.', 'NO_PIN');
   }
 
-  let user = await prisma.user.findUnique({ where: { phone } });
-  // Check consent before using up the code, so the player can tick the box and retry.
-  if (!user && !consent) {
-    throw badRequest('Please agree to the privacy notice to create your account.', 'CONSENT_REQUIRED');
+  const now = new Date();
+  if (user.pinLockedUntil && user.pinLockedUntil > now) {
+    const minutes = Math.ceil((user.pinLockedUntil - now) / 60000);
+    throw tooMany(`Too many wrong PINs. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}, or tap "Forgot PIN?".`, 'LOCKED');
   }
 
-  // Code used: invalidate it but keep the resend / daily counters.
-  await prisma.otpCode.update({ where: { phone }, data: { codeHash: null, expiresAt: null } });
+  if (!(await bcrypt.compare(pin, user.pinHash))) {
+    const failed = (user.failedPinAttempts ?? 0) + 1;
+    if (failed >= MAX_FAILED) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failedPinAttempts: 0, pinLockedUntil: new Date(now.getTime() + LOCK_MS) },
+      });
+      throw tooMany('Too many wrong PINs. Try again in 15 minutes, or tap "Forgot PIN?".', 'LOCKED');
+    }
+    await prisma.user.update({ where: { id: user.id }, data: { failedPinAttempts: failed } });
+    const left = MAX_FAILED - failed;
+    throw unauthorized(`Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 'WRONG_PIN');
+  }
 
-  if (!user) user = await prisma.user.create({ data: { phone, consentAt: new Date() } });
+  if (user.failedPinAttempts || user.pinLockedUntil) {
+    await prisma.user.update({ where: { id: user.id }, data: { failedPinAttempts: 0, pinLockedUntil: null } });
+  }
+  return { status: 'signed_in', user };
+}
+
+export async function register({ phone: phoneInput, pin: pinInput, firstName, lastName, email: emailInput, consent }) {
+  const phone = parsePhone(phoneInput);
+  const pin = validateNewPin(pinInput);
+  const first = cleanName(firstName, 'first name');
+  const last = cleanName(lastName, 'last name');
+  const email = normalizeEmail(emailInput);
+  if (!email) throw badRequest('Enter a valid email address.', 'INVALID_EMAIL');
+  if (!consent) throw badRequest('Please agree to the privacy notice.', 'CONSENT_REQUIRED');
+
+  const taken = () => conflict('This number already has an account. Log in with your PIN.', 'PHONE_TAKEN');
+  if (await prisma.user.findUnique({ where: { phone }, select: { id: true } })) throw taken();
+  try {
+    return await prisma.user.create({
+      data: {
+        phone,
+        firstName: first,
+        lastName: last,
+        name: `${first} ${last}`,
+        email,
+        pinHash: await hashPin(pin),
+        failedPinAttempts: 0,
+        consentAt: new Date(),
+      },
+    });
+  } catch (err) {
+    if (err?.code === 'P2002') throw taken();
+    throw err;
+  }
+}
+
+export async function updateProfile(userId, { firstName, lastName, email: emailInput }) {
+  const data = {};
+  if (firstName !== undefined) data.firstName = cleanName(firstName, 'first name');
+  if (lastName !== undefined) data.lastName = cleanName(lastName, 'last name');
+  if (emailInput !== undefined) {
+    const email = normalizeEmail(emailInput);
+    if (!email) throw badRequest('Enter a valid email address.', 'INVALID_EMAIL');
+    data.email = email;
+  }
+  const current = await prisma.user.findUnique({ where: { id: userId } });
+  const first = data.firstName ?? current.firstName;
+  const last = data.lastName ?? current.lastName;
+  if (first || last) data.name = [first, last].filter(Boolean).join(' ');
+  return prisma.user.update({ where: { id: userId }, data });
+}
+
+// Always succeeds from the caller's point of view, so it can't be used to find out which numbers exist.
+export async function requestPinReset(phoneInput) {
+  const phone = normalizePhPhone(phoneInput);
+  const user = phone ? await prisma.user.findUnique({ where: { phone } }) : null;
+  if (!user?.email) return;
+
+  const recent = await prisma.pinReset.findFirst({ where: { userId: user.id }, orderBy: { createdAt: 'desc' } });
+  if (recent && Date.now() - recent.createdAt.getTime() < RESET_RESEND_MS) return;
+
+  const token = randomBytes(32).toString('base64url');
+  await prisma.pinReset.deleteMany({ where: { userId: user.id, usedAt: null } });
+  await prisma.pinReset.create({
+    data: { tokenHash: sha256(token), userId: user.id, expiresAt: new Date(Date.now() + RESET_TTL_MS) },
+  });
+  const settings = await getSettings();
+  const mail = pinResetEmail(settings.facilityName, user.firstName || user.name, `${env.appUrl}/reset-pin?token=${token}`);
+  await sendEmail({ to: user.email, toName: user.name, ...mail });
+}
+
+export async function resetPinWithToken(token, pinInput) {
+  const pin = validateNewPin(pinInput);
+  const reset = await prisma.pinReset.findUnique({ where: { tokenHash: sha256(String(token ?? '')) } });
+  if (!reset || reset.usedAt || reset.expiresAt < new Date()) {
+    throw badRequest('This link has expired or was already used. Please request a new one.', 'RESET_EXPIRED');
+  }
+  const [, user] = await prisma.$transaction([
+    prisma.pinReset.update({ where: { id: reset.id }, data: { usedAt: new Date() } }),
+    prisma.user.update({
+      where: { id: reset.userId },
+      data: { pinHash: await hashPin(pin), failedPinAttempts: 0, pinLockedUntil: null },
+    }),
+  ]);
   return user;
+}
+
+export async function changePin(userId, currentPin, newPinInput) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user?.pinHash || !(await bcrypt.compare(String(currentPin ?? ''), user.pinHash))) {
+    throw badRequest('Your current PIN is wrong.', 'WRONG_PIN');
+  }
+  const pin = validateNewPin(newPinInput);
+  await prisma.user.update({
+    where: { id: userId },
+    data: { pinHash: await hashPin(pin), failedPinAttempts: 0, pinLockedUntil: null },
+  });
+}
+
+// Owner sets a temporary PIN for a player who can't use email reset. Returned once, never stored in plain text.
+export async function setTemporaryPin(userId) {
+  let pin;
+  do pin = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  while (WEAK_PINS.has(pin) || /^(\d)\1{5}$/.test(pin));
+  await prisma.user.update({
+    where: { id: userId },
+    data: { pinHash: await hashPin(pin), failedPinAttempts: 0, pinLockedUntil: null },
+  });
+  return pin;
+}
+
+function sha256(value) {
+  return createHash('sha256').update(value).digest('hex');
 }

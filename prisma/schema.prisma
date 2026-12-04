@@ -1,4 +1,7 @@
 // Prisma ORM v6 — v7 does not support MongoDB yet. Keep prisma and @prisma/client on 6.x.
+//
+// New fields on models that already have documents in the database are optional, so older
+// documents still load. The code treats a missing value as its default (e.g. null attempts = 0).
 
 generator client {
   provider = "prisma-client-js"
@@ -20,6 +23,7 @@ enum CourtType {
 }
 
 enum BookingStatus {
+  AWAITING_PAYMENT // slots held while the player pays and uploads proof
   PENDING_APPROVAL
   CONFIRMED
   REJECTED
@@ -35,29 +39,63 @@ enum PayMethod {
   MAYA
 }
 
-model User {
-  id               String    @id @default(auto()) @map("_id") @db.ObjectId
-  phone            String    @unique // +639XXXXXXXXX
-  name             String?
-  role             Role      @default(PLAYER)
-  noShowCount      Int       @default(0)
-  isBookingBlocked Boolean   @default(false)
-  consentAt        DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  bookings         Booking[]
+enum UploadKind {
+  QR
+  PROOF
 }
 
-// One document per phone: the current code plus resend / daily-cap counters.
-model OtpCode {
-  id         String    @id @default(auto()) @map("_id") @db.ObjectId
-  phone      String    @unique
-  codeHash   String?
-  expiresAt  DateTime?
-  attempts   Int       @default(0)
-  lastSentAt DateTime
-  dayKey     String // YYYY-MM-DD (Manila) of sendCount
-  sendCount  Int       @default(0)
+model User {
+  id                String    @id @default(auto()) @map("_id") @db.ObjectId
+  phone             String    @unique // +639XXXXXXXXX — identifies the account (not verified)
+  name              String? // "First Last", used for display
+  firstName         String?
+  lastName          String?
+  email             String? // receipts and PIN reset links; not unique (families may share)
+  pinHash           String? // bcrypt of the 6-digit PIN
+  failedPinAttempts Int?
+  pinLockedUntil    DateTime?
+  role              Role      @default(PLAYER)
+  noShowCount       Int       @default(0)
+  isBookingBlocked  Boolean   @default(false)
+  consentAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  bookings          Booking[]
+}
+
+// One-time "forgot PIN" links sent by email.
+model PinReset {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  tokenHash String    @unique // sha256 of the token in the link
+  userId    String    @db.ObjectId
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// Images stored in MongoDB (the host's disk is wiped on every deploy).
+model Upload {
+  id         String     @id @default(auto()) @map("_id") @db.ObjectId
+  kind       UploadKind
+  mimeType   String
+  size       Int
+  data       Bytes
+  uploadedBy String     @db.ObjectId
+  createdAt  DateTime   @default(now())
+}
+
+// QR codes players can pay with (GCash, Maya, bank...). Managed in Admin → Settings.
+model PaymentMethod {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  label         String // "GCash"
+  accountName   String   @default("")
+  accountNumber String   @default("")
+  qrUploadId    String   @db.ObjectId
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
 }
 
 model Court {
@@ -112,7 +150,14 @@ model Booking {
   endAt         DateTime
   hours         Int
   totalCentavos Int
-  status        BookingStatus @default(PENDING_APPROVAL)
+  status        BookingStatus @default(AWAITING_PAYMENT)
+  holdExpiresAt DateTime? // AWAITING_PAYMENT bookings expire at this time
+
+  // Online payment proof uploaded by the player. Balance at venue = totalCentavos - paidOnlineCentavos.
+  paidOnlineCentavos Int?
+  paymentMethodLabel String?
+  proofUploadId      String?   @db.ObjectId
+  proofSubmittedAt   DateTime?
 
   approvedAt   DateTime?
   approvedBy   String?   @db.ObjectId
@@ -120,6 +165,7 @@ model Booking {
   rejectedBy   String?   @db.ObjectId
   rejectReason String?
 
+  // Balance paid at the venue
   paidAt     DateTime?
   paidMethod PayMethod?
   paidBy     String?    @db.ObjectId
@@ -136,6 +182,7 @@ model Booking {
   updatedAt DateTime @updatedAt
 
   @@index([status, startAt])
+  @@index([status, holdExpiresAt])
   @@index([userId, startAt])
   @@index([courtId, startAt])
 }
@@ -165,4 +212,5 @@ model Settings {
   noShowStrikeLimit           Int     @default(3)
   reminderEnabled             Boolean @default(true)
   reminderHoursBefore         Int     @default(3)
+  paymentHoldMinutes          Int? // minutes to pay and upload proof (null = 15)
 }

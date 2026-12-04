@@ -2,27 +2,16 @@ import rateLimit from 'express-rate-limit';
 
 const json = (message) => ({ error: message, code: 'RATE_LIMITED' });
 
-export const apiLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  limit: 120,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: json('Too many requests. Please slow down.'),
-});
+function limiter(windowMs, limit, message) {
+  return rateLimit({ windowMs, limit, standardHeaders: 'draft-8', legacyHeaders: false, message: json(message) });
+}
 
-// SMS costs money: cap code requests per IP (per-phone limits live in the auth service).
-export const otpIpLimiter = rateLimit({
-  windowMs: 24 * 60 * 60 * 1000,
-  limit: 20,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: json('Too many code requests from this network today.'),
-});
+export const apiLimiter = limiter(60 * 1000, 120, 'Too many requests. Please slow down.');
 
-export const otpVerifyLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 30,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: json('Too many attempts. Please try again later.'),
-});
+// PIN sign-in, reset and change, per IP (accounts also lock after 5 wrong PINs).
+export const pinLimiter = limiter(15 * 60 * 1000, 30, 'Too many attempts. Please try again later.');
+
+export const registerLimiter = limiter(60 * 60 * 1000, 10, 'Too many sign-ups from this network. Please try again later.');
+
+// Each request can send an email.
+export const pinResetLimiter = limiter(60 * 60 * 1000, 5, 'Too many reset requests. Please try again later.');

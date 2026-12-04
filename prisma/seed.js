@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
+import { hashPin, validateNewPin } from '../src/modules/auth/auth.service.js';
 import { normalizePhPhone } from '../src/utils/phone.js';
 
 const prisma = new PrismaClient();
@@ -35,17 +36,20 @@ async function main() {
 
   const adminPhone = normalizePhPhone(process.env.SEED_ADMIN_PHONE);
   if (adminPhone) {
+    const pin = process.env.SEED_ADMIN_PIN ? validateNewPin(process.env.SEED_ADMIN_PIN) : null;
+    const pinData = pin ? { pinHash: await hashPin(pin), failedPinAttempts: 0, pinLockedUntil: null } : {};
     await prisma.user.upsert({
       where: { phone: adminPhone },
-      update: { role: 'ADMIN' },
+      update: { role: 'ADMIN', ...pinData },
       create: {
         phone: adminPhone,
         name: process.env.SEED_ADMIN_NAME || 'Admin',
         role: 'ADMIN',
         consentAt: new Date(),
+        ...pinData,
       },
     });
-    console.log(`Admin: ${adminPhone}`);
+    console.log(`Admin: ${adminPhone}${pin ? ' (PIN set)' : ' (no PIN — run npm run user:pin)'}`);
   } else {
     console.warn('SEED_ADMIN_PHONE missing or invalid — no admin created.');
   }
