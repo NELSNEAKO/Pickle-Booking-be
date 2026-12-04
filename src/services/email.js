@@ -1,16 +1,43 @@
+import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
 
 const MAILJET_URL = 'https://api.mailjet.com/v3.1/send';
 const EMAILJS_URL = 'https://api.emailjs.com/api/v1.0/email/send';
 
+const brevoReady = () => !!(env.brevoSmtpUser && env.brevoSmtpKey && env.brevoFromEmail);
 const mailjetReady = () => !!(env.mailjetApiKey && env.mailjetSecretKey && env.mailFromEmail);
 const emailjsReady = () => !!(env.emailjsServiceId && env.emailjsTemplateId && env.emailjsPublicKey && env.emailjsPrivateKey);
 
-// Which provider sends: Mailjet when its keys are set, otherwise EmailJS, otherwise the console (development).
+// Which provider sends: Brevo (SMTP) → Mailjet → EmailJS → the console (development), first one configured.
 export function emailProvider() {
+  if (brevoReady()) return 'brevo';
   if (mailjetReady()) return 'mailjet';
   if (emailjsReady()) return 'emailjs';
   return 'console';
+}
+
+let brevoTransport = null;
+export function getBrevoTransport() {
+  brevoTransport ??= nodemailer.createTransport({
+    host: env.brevoSmtpHost,
+    port: env.brevoSmtpPort,
+    secure: env.brevoSmtpPort === 465, // 587 / 2525 use STARTTLS
+    auth: { user: env.brevoSmtpUser, pass: env.brevoSmtpKey },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
+  });
+  return brevoTransport;
+}
+
+async function viaBrevo({ to, toName, subject, text, html }) {
+  return getBrevoTransport().sendMail({
+    from: { name: env.brevoFromName, address: env.brevoFromEmail },
+    to: toName ? { name: toName, address: to } : to,
+    subject,
+    text,
+    html,
+  });
 }
 
 // Sends one email. Never throws: a failed email must not break the booking action that triggered it.
@@ -22,6 +49,7 @@ export async function sendEmail(message) {
     return { dev: true };
   }
   try {
+    if (provider === 'brevo') return await viaBrevo(message);
     return provider === 'mailjet' ? await viaMailjet(message) : await viaEmailjs(message);
   } catch (err) {
     console.error(`[email] failed (${provider}):`, err.message);

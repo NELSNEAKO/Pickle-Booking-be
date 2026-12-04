@@ -21,6 +21,13 @@ export const env = {
   cookieSameSite: process.env.COOKIE_SAMESITE || 'lax',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   trustProxy: Number(process.env.TRUST_PROXY || 1),
+  // Brevo over SMTP (preferred when set). Port 587 (STARTTLS); use 2525 if the host blocks 587.
+  brevoSmtpHost: process.env.BREVO_SMTP_HOST || 'smtp-relay.brevo.com',
+  brevoSmtpPort: Number(process.env.BREVO_SMTP_PORT || 587),
+  brevoSmtpUser: process.env.BREVO_SMTP_USER || '',
+  brevoSmtpKey: process.env.BREVO_SMTP_KEY || '',
+  brevoFromEmail: process.env.BREVO_FROM_EMAIL || process.env.MAIL_FROM_EMAIL || '',
+  brevoFromName: process.env.BREVO_FROM_NAME || process.env.MAIL_FROM_NAME || 'Court Booking',
   // Mailjet (transactional email). Without both keys, emails are printed to the console.
   mailjetApiKey: process.env.MAILJET_API_KEY || '',
   mailjetSecretKey: process.env.MAILJET_SECRET_KEY || '',
