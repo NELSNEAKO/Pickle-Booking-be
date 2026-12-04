@@ -21,6 +21,7 @@ export const env = {
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   semaphoreApiKey: process.env.SEMAPHORE_API_KEY || '',
   semaphoreSenderName: process.env.SEMAPHORE_SENDER_NAME || '',
+  trustProxy: Number(process.env.TRUST_PROXY || 1),
 };
 
 export const isProd = env.nodeEnv === 'production';

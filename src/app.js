@@ -15,7 +15,9 @@ import { settingsRoutes } from './modules/settings/settings.routes.js';
 
 export const app = express();
 
-app.set('trust proxy', 1);
+// Proxy hops in front of the app: 1 = the host's load balancer (Render).
+// Behind the Vercel /api rewrite as well, set TRUST_PROXY=2 so rate limits see the visitor's IP.
+app.set('trust proxy', env.trustProxy);
 app.use(helmet());
 app.use(cors({ origin: env.clientOrigins, credentials: true }));
 app.use(express.json({ limit: '100kb' }));
