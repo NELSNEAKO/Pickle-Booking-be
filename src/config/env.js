@@ -21,8 +21,9 @@ export const env = {
   cookieSameSite: process.env.COOKIE_SAMESITE || 'lax',
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   trustProxy: Number(process.env.TRUST_PROXY || 1),
-  // Brevo (transactional email). Without an API key, emails are printed to the console.
-  brevoApiKey: process.env.BREVO_API_KEY || '',
+  // Mailjet (transactional email). Without both keys, emails are printed to the console.
+  mailjetApiKey: process.env.MAILJET_API_KEY || '',
+  mailjetSecretKey: process.env.MAILJET_SECRET_KEY || '',
   mailFromEmail: process.env.MAIL_FROM_EMAIL || '',
   mailFromName: process.env.MAIL_FROM_NAME || 'Court Booking',
 };

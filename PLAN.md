@@ -22,7 +22,7 @@ and get a **reference number and receipts by email**. The owner checks the proof
 | Backend | Node.js + Express 5 — hosted on Render |
 | Database | MongoDB Atlas (replica set, needed by Prisma) |
 | ORM | Prisma **6.19** (Prisma 7 has no MongoDB support yet) |
-| Email | **Brevo** HTTP API (free tier, ~300 emails/day) |
+| Email | **Mailjet** HTTP API (free tier, ~200 emails/day, 6,000/month) |
 | Images | Stored in MongoDB (`Upload` collection); resized in the browser before upload |
 
 Vercel forwards `/api/*` to Render, so the browser only talks to one domain (login cookie works on iPhone/Safari).
@@ -154,7 +154,7 @@ clean-up of old payment screenshots.
 
 ## 11. Setup checklist (production)
 
-1. Render env: `BREVO_API_KEY`, `MAIL_FROM_EMAIL` (verified sender in Brevo), `MAIL_FROM_NAME`,
+1. Render env: `MAILJET_API_KEY`, `MAILJET_SECRET_KEY`, `MAIL_FROM_EMAIL` (validated sender in Mailjet), `MAIL_FROM_NAME`,
    `APP_URL=https://pickle-booknow.vercel.app`, `TRUST_PROXY=2`; remove `SEMAPHORE_*` and `OTP_SECRET`.
 2. Give the admin a PIN: `npm run user:pin -- --phone 0917XXXXXXX --pin XXXXXX`.
 3. Admin → Settings: facility name/address/contact, and **upload at least one payment QR** (bookings are

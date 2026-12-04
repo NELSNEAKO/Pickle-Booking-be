@@ -1,30 +1,40 @@
 import { env } from '../config/env.js';
 
-const BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
+const MAILJET_URL = 'https://api.mailjet.com/v3.1/send';
 
-// Sends one email through Brevo's HTTP API (works on hosts that block SMTP ports).
-// Without BREVO_API_KEY (development) the email is printed to the console instead.
+// Sends one email through Mailjet's HTTP API (works on hosts that block SMTP ports).
+// Without Mailjet keys (development) the email is printed to the console instead.
 // Never throws: a failed email must not break the booking action that triggered it.
 export async function sendEmail({ to, toName, subject, text, html }) {
   if (!to) return null;
-  if (!env.brevoApiKey) {
+  if (!env.mailjetApiKey || !env.mailjetSecretKey) {
     console.log(`[email:dev] to ${to} | ${subject}\n${text}\n[/email:dev]`);
     return { dev: true };
   }
   try {
-    const res = await fetch(BREVO_URL, {
+    const auth = Buffer.from(`${env.mailjetApiKey}:${env.mailjetSecretKey}`).toString('base64');
+    const res = await fetch(MAILJET_URL, {
       method: 'POST',
-      headers: { 'api-key': env.brevoApiKey, 'content-type': 'application/json', accept: 'application/json' },
+      headers: { authorization: `Basic ${auth}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        sender: { email: env.mailFromEmail, name: env.mailFromName },
-        to: [{ email: to, ...(toName ? { name: toName } : {}) }],
-        subject,
-        textContent: text,
-        htmlContent: html,
+        Messages: [
+          {
+            From: { Email: env.mailFromEmail, Name: env.mailFromName },
+            To: [{ Email: to, ...(toName ? { Name: toName } : {}) }],
+            Subject: subject,
+            TextPart: text,
+            HTMLPart: html,
+          },
+        ],
       }),
     });
-    if (!res.ok) throw new Error(`Brevo ${res.status}: ${await res.text()}`);
-    return await res.json();
+    const body = await res.json().catch(() => null);
+    const status = body?.Messages?.[0]?.Status;
+    if (!res.ok || status !== 'success') {
+      const detail = body?.Messages?.[0]?.Errors?.[0]?.ErrorMessage || body?.ErrorMessage || res.statusText;
+      throw new Error(`Mailjet ${res.status}: ${detail}`);
+    }
+    return body;
   } catch (err) {
     console.error('[email] failed:', err.message);
     return null;
